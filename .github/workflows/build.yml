@@ -1,23 +1,57 @@
-name: Build APK
+name: Build Commander
+
 on:
   push:
+    branches: [ main, master ]
   workflow_dispatch:
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: unzip -o project.zip
-      - run: bash setup.sh
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
-      - uses: gradle/actions/setup-gradle@v3
+          java-version: '17'
+
+      - name: Unpack project
+        run: |
+          rm -rf proj
+          mkdir proj
+          unzip -q project.zip -d proj
+          test -f proj/settings.gradle
+
+      - name: Download offline voice models
+        run: |
+          set -e
+          A=proj/app/src/main/assets
+          mkdir -p $A
+          cd $A
+          curl -L --retry 5 --retry-delay 5 -f -o m1.zip https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
+          curl -L --retry 5 --retry-delay 5 -f -o m2.zip https://alphacephei.com/vosk/models/vosk-model-spk-0.4.zip
+          unzip -q m1.zip
+          unzip -q m2.zip
+          mv vosk-model-small-en-us-0.15 model-en-us
+          mv vosk-model-spk-0.4 model-spk
+          rm m1.zip m2.zip
+          ls model-en-us model-spk
+
+      - name: Android SDK
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-34" "build-tools;34.0.0" > /dev/null || true
+
+      - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: 8.7
-      - run: gradle assembleDebug
+          gradle-version: '8.9'
+
+      - name: Build APK
+        working-directory: proj
+        run: gradle assembleDebug --no-daemon --stacktrace
+
       - uses: actions/upload-artifact@v4
         with:
           name: Commander-APK
-          path: app/build/outputs/apk/debug/*.apk
+          path: proj/app/build/outputs/apk/debug/app-debug.apk
