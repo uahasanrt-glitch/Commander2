@@ -23,12 +23,20 @@ jobs:
           unzip -q project.zip -d proj
           test -f proj/settings.gradle
 
+      # The voice models are about 50 MB. They are cached so most builds skip the download.
+      - name: Cache voice models
+        id: models
+        uses: actions/cache@v4
+        with:
+          path: ~/vosk-models
+          key: vosk-models-small-en-us-0.15-spk-0.4
+
       - name: Download offline voice models
+        if: steps.models.outputs.cache-hit != 'true'
         run: |
           set -e
-          A=proj/app/src/main/assets
-          mkdir -p $A
-          cd $A
+          mkdir -p ~/vosk-models
+          cd ~/vosk-models
           curl -L --retry 5 --retry-delay 5 -f -o m1.zip https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
           curl -L --retry 5 --retry-delay 5 -f -o m2.zip https://alphacephei.com/vosk/models/vosk-model-spk-0.4.zip
           unzip -q m1.zip
@@ -36,12 +44,20 @@ jobs:
           mv vosk-model-small-en-us-0.15 model-en-us
           mv vosk-model-spk-0.4 model-spk
           rm m1.zip m2.zip
-          ls model-en-us model-spk
+
+      - name: Add voice models to the project
+        run: |
+          set -e
+          A=proj/app/src/main/assets
+          mkdir -p $A
+          cp -r ~/vosk-models/model-en-us ~/vosk-models/model-spk $A/
+          ls $A/model-en-us $A/model-spk
 
       - name: Android SDK
         run: |
+          # "yes" ends with a broken pipe once the licences are accepted, so this one step may report failure.
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true
-          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-34" "build-tools;34.0.0" > /dev/null || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-34" "build-tools;34.0.0" > /dev/null
 
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -51,7 +67,14 @@ jobs:
         working-directory: proj
         run: gradle assembleDebug --no-daemon --stacktrace
 
+      # These tests were written without a compiler at hand. They are reported but do not block the APK.
+      - name: Unit tests
+        working-directory: proj
+        continue-on-error: true
+        run: gradle testDebugUnitTest --no-daemon
+
       - uses: actions/upload-artifact@v4
         with:
           name: Commander-APK
           path: proj/app/build/outputs/apk/debug/app-debug.apk
+          
